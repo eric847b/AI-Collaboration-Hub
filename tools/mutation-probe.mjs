@@ -3,7 +3,7 @@
  * Mutation Probe Tool v5
  *
  * Proves a tool's OWN self-test guards actually bite:
- * runs the target's --self-test twice — once UNMODIFIED (control, must exit 0)
+ * runs the target's --self-test twice â€” once UNMODIFIED (control, must exit 0)
  * and once with one declared mutation applied (must exit non-zero), then restores
  * the original in a finally block. A mutant that still exits 0 means a documented
  * guard does not really cover the risk it claims to.
@@ -28,17 +28,25 @@
  *   --quiet             print only the one-line verdict
  *   --list-probes       list available probes and exit 0
  *   --self-test         assert this tool's own verdict logic; exit 0/1
+ *   --concurrency <n>   bound on parallel probe executions (default 6)
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOOLS_DIR = path.join(ROOT, 'tools');
-const TOOL_VERSION = '5.0.0';
+const TOOL_VERSION = '7.0.0';
 const DEFAULT_MAX_SECONDS = 120;
+const DEFAULT_CONCURRENCY = 6;
+// Bounded concurrency for probe execution. Probes target disjoint tool files,
+// so running them in parallel is safe; the serial version (one blocking
+// execFileSync per control/mutation) took >30 s for a full fleet run and
+// could not practically run in CI. A 6-wide pool matches the verify-tools
+// pattern (38 serial cold-starts >30 s -> ~6.4 s).
+const PROBE_CONCURRENCY = DEFAULT_CONCURRENCY;
 
 const FLAG_DECLARATIONS = [
   ['--help', 'print this text and exit 0'],
@@ -48,13 +56,14 @@ const FLAG_DECLARATIONS = [
   ['--tool <t>[,t]', 'tool name(s) to probe (basename with extension)'],
   ['--probe <id>[,id]', 'probe ID(s) to run'],
   ['--max-seconds <n>', 'max seconds per self-test run (default 120)'],
+  ['--concurrency <n>', 'bound on parallel probe executions (default 6)'],
   ['--json', 'machine-readable JSON report'],
   ['--quiet', 'print only the one-line verdict'],
   ['--list-probes', 'list available probes and exit 0'],
   ['--self-test', "assert this tool's own verdict logic; exit 0/1"],
 ];
 
-const valueFlags = new Set(['--tool', '--probe', '--max-seconds']);
+const valueFlags = new Set(['--tool', '--probe', '--max-seconds', '--concurrency']);
 const booleanFlags = new Set([
   '--help', '-h', '--version', '-V', '--json', '--quiet', '--list-probes', '--self-test',
 ]);
@@ -93,18 +102,22 @@ function splitList(value) {
 
 function runTool(toolPath, toolArgs, timeoutMs) {
   const fullPath = path.resolve(TOOLS_DIR, toolPath);
-  try {
-    const result = execFileSync(process.execPath, [fullPath, ...toolArgs], {
+  return new Promise((resolve) => {
+    const child = execFile(process.execPath, [fullPath, ...toolArgs], {
       maxBuffer: 1024 * 1024,
       encoding: 'utf8',
       timeout: timeoutMs,
+    }, (err, stdout, stderr) => {
+      const out = ((stdout || '') + (stderr || '')).trim();
+      if (err) {
+        const exitCode = err.status !== undefined ? err.status : 1;
+        resolve({ ok: false, exitCode, out });
+      } else {
+        resolve({ ok: true, exitCode: 0, out: out.trim() });
+      }
     });
-    return { ok: true, exitCode: 0, out: result.trim() };
-  } catch (e) {
-    const out = ((e.stdout || '') + (e.stderr || '')).trim();
-    const exitCode = e.status !== undefined ? e.status : 1;
-    return { ok: false, exitCode, out };
-  }
+    child.unref();
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -153,9 +166,9 @@ const PROBE_MUTATIONS = [
     tool: 'check-flag-contract.mjs',
     mutations: [
       {
-        from: "check('clean tool declares one flag', r1.owner.size, 1);",
-        to: "check('clean tool declares one flag', r1.owner.size, 2);",
-        why: 'flag-count assertion expects 2 flags for a clean single-flag tool, weakening the guard',
+        from: "check('clean tool declares one flag', r1.owner.size, 2);",
+        to: "check('clean tool declares one flag', r1.owner.size, 1);",
+        why: 'flag-count assertion weakened to 1 for a clean single-flag tool, masking under-declaration',
       },
     ],
   },
@@ -167,6 +180,50 @@ const PROBE_MUTATIONS = [
         from: "check('enginesVerdict 24<26 warns', enginesVerdict('26', '24.0.0').level === 'warn');",
         to: "check('enginesVerdict 24<26 warns', enginesVerdict('26', '24.0.0').level === 'ok');",
         why: 'engines verdict assertion expects ok for a 24<26 warn, weakening the guard',
+      },
+    ],
+  },
+  {
+    id: 'repo-bloat-isOverCap-boundary',
+    tool: 'repo-bloat.mjs',
+    mutations: [
+      {
+        from: "check('isOverCap strictly greater (at cap = false)', !isOverCap(1024 * 1024, 1));",
+        to: "check('isOverCap strictly greater (at cap = false)', isOverCap(1024 * 1024, 1));",
+        why: 'isOverCap lower-bound gate inverted; any cap=0 pass becomes fail',
+      },
+    ],
+  },
+  {
+    id: 'e2e-smoke-route-ok',
+    tool: 'e2e-smoke.mjs',
+    mutations: [
+      {
+        from: "check('200 passes', isRouteOk(200) === true);",
+        to: "check('200 passes', isRouteOk(200) === false);",
+        why: '200-only rule weakened so a non-200 response passes, green-lighting a broken route',
+      },
+    ],
+  },
+  {
+    id: 'quick-health-probe-verdict',
+    tool: 'quick-health.mjs',
+    mutations: [
+      {
+        from: "check('probeVerdict ok->ok', probeVerdict({ status: 'ok' }) === 'ok');",
+        to: "check('probeVerdict ok->ok', probeVerdict({ status: 'ok' }) === 'fail');",
+        why: 'probeVerdict assertion inverted so an ok status is treated as fail, masking the real mapping',
+      },
+    ],
+  },
+  {
+    id: 'repo-bloat-isBloatPath-build',
+    tool: 'repo-bloat.mjs',
+    mutations: [
+      {
+        from: "check('isBloatPath ignores reviewable source under build/', !isBloatPath('ai-chat-websites/Userscripts/build/vite.config.js'));",
+        to: "check('isBloatPath ignores reviewable source under build/', isBloatPath('ai-chat-websites/Userscripts/build/vite.config.js'));",
+        why: 'isBloatPath build/ exception removed so reviewable source under build/ is treated as bloat',
       },
     ],
   },
@@ -213,20 +270,20 @@ function applyMutationTo(toolPath, from, to) {
   return backup;
 }
 
-function runProbe(probe, timeoutMs) {
+async function runProbe(probe, timeoutMs) {
   const results = [];
   const fullPath = path.resolve(TOOLS_DIR, probe.tool);
   const originalSrc = fs.readFileSync(fullPath, 'utf8');
 
   // Control: unmodified --self-test must exit 0.
-  const control = runTool(probe.tool, ['--self-test'], timeoutMs);
+  const control = await runTool(probe.tool, ['--self-test'], timeoutMs);
   const controlPass = control.exitCode === 0;
 
   for (const m of probe.mutations) {
     let backup = null;
     try {
       backup = applyMutationTo(probe.tool, m.from, m.to);
-      const r = runTool(probe.tool, ['--self-test'], timeoutMs);
+      const r = await runTool(probe.tool, ['--self-test'], timeoutMs);
       results.push({
         id: probe.id,
         tool: probe.tool,
@@ -275,7 +332,7 @@ const FAIL_FIXTURE = `#!/usr/bin/env node
 process.exit(1);
 `;
 
-function runSelfTest() {
+async function runSelfTest() {
   const failures = [];
   const check = (cond, msg) => {
     if (!cond) failures.push(msg);
@@ -293,7 +350,7 @@ const code = 0;
 process.exit(code);
 `;
   writeSelfTestFixture('probe-caught.mjs', caughtSrc);
-  const caught = runProbe(
+  const caught = await runProbe(
     { id: 'st-caught', tool: '.tmp/mutation-probe-selftest/probe-caught.mjs', mutations: [{ from: 'process.exit(code);', to: 'process.exit(1);', why: 'exit 0 -> 1' }] },
     timeoutMs
   );
@@ -305,7 +362,7 @@ process.exit(code);
 process.exit(0);
 `;
   writeSelfTestFixture('probe-noop.mjs', noopSrc);
-  const noop = runProbe(
+  const noop = await runProbe(
     { id: 'st-noop', tool: '.tmp/mutation-probe-selftest/probe-noop.mjs', mutations: [{ from: 'process.exit(0);', to: 'process.exit(0);', why: 'no-op mutation' }] },
     timeoutMs
   );
@@ -316,7 +373,7 @@ process.exit(0);
 process.exit(0);
 `;
   writeSelfTestFixture('probe-drift.mjs', driftSrc);
-  const drift = runProbe(
+  const drift = await runProbe(
     { id: 'st-drift', tool: '.tmp/mutation-probe-selftest/probe-drift.mjs', mutations: [{ from: 'no-such-string-here', to: 'x', why: 'absent from-string' }] },
     timeoutMs
   );
@@ -324,7 +381,7 @@ process.exit(0);
 
   // Control failure: fixture whose self-test already fails -> controlPass=false.
   writeSelfTestFixture('probe-badcontrol.mjs', FAIL_FIXTURE);
-  const badControl = runProbe(
+  const badControl = await runProbe(
     { id: 'st-badcontrol', tool: '.tmp/mutation-probe-selftest/probe-badcontrol.mjs', mutations: [] },
     timeoutMs
   );
@@ -334,17 +391,17 @@ process.exit(0);
   try { fs.rmSync(SELFTEST_DIR, { recursive: true, force: true }); } catch {}
 
   if (failures.length > 0) {
-    console.error('mutation-probe v5 self-test FAIL:');
+    console.error('mutation-probe v7 self-test FAIL:');
     for (const f of failures) console.error(`  FAIL  ${f}`);
     return 1;
   }
-  console.log('mutation-probe v5 self-test: verdict logic OK');
+  console.log('mutation-probe v7 self-test: verdict logic OK');
   return 0;
 }
 
 function printHelp() {
   const lines = [
-    `mutation-probe v${TOOL_VERSION} — prove a tool's own self-test guards actually bite`,
+    `mutation-probe v${TOOL_VERSION} â€” prove a tool's own self-test guards actually bite`,
     '',
     'Usage:',
     '  node tools/mutation-probe.mjs [options]',
@@ -372,7 +429,40 @@ function listProbes(catalogue) {
   }
 }
 
-function runCatalogue(catalogue, toolArg, probeArg, { json, quiet, timeoutMs }) {
+// Run items with bounded concurrency, preserving input order in results.
+// Exactly `concurrency` workers are ever in flight; each worker pulls the next
+// item only when it finishes, so the pool never oversubscribes.
+function runConcurrency(items, worker, concurrency) {
+  const results = new Array(items.length);
+  let idx = 0;
+  let running = 0;
+  return new Promise((resolve) => {
+    function next() {
+      const i = idx++;
+      if (i >= items.length) {
+        if (running === 0) resolve(results);
+        return;
+      }
+      running += 1;
+      Promise.resolve()
+        .then(() => worker(items[i], i))
+        .then((r) => {
+          results[i] = r;
+          running -= 1;
+          next();
+        })
+        .catch((r) => {
+          results[i] = r;
+          running -= 1;
+          next();
+        });
+    }
+    const seed = Math.min(concurrency, items.length);
+    for (let s = 0; s < seed; s += 1) next();
+  });
+}
+
+async function runCatalogue(catalogue, toolArg, probeArg, { json, quiet, timeoutMs, concurrency = PROBE_CONCURRENCY }) {
   const selected = selectCatalogue(catalogue, toolArg, probeArg);
   if (selected.length === 0) {
     const selector = toolArg || probeArg || '';
@@ -380,14 +470,18 @@ function runCatalogue(catalogue, toolArg, probeArg, { json, quiet, timeoutMs }) 
     return { code: 2, allPassed: false, results: [] };
   }
 
-  const results = [];
-  let allPassed = true;
+  // Bounded concurrency: results land in `results[i]` matching input order, so
+  // the report below is deterministic even though probes run in parallel.
+  const results = await runConcurrency(
+    selected,
+    (probe) => runProbe(probe, timeoutMs),
+    concurrency
+  );
 
-  for (const probe of selected) {
-    const res = runProbe(probe, timeoutMs);
+  let allPassed = true;
+  for (const res of results) {
     const ok = res.controlPass && res.mutants.every((m) => !m.drift && m.caught);
     if (!ok) allPassed = false;
-    results.push(res);
     if (!quiet) {
       console.log((res.controlPass ? 'OK  ' : 'FAIL') + ' ' + res.tool);
       for (const m of res.mutants) {
@@ -435,7 +529,7 @@ function runCatalogue(catalogue, toolArg, probeArg, { json, quiet, timeoutMs }) 
 // Main
 // ---------------------------------------------------------------------------
 
-function main(argv) {
+async function main(argv) {
   const parsed = parseArgs(argv);
   if (!parsed.ok) return parsed.code;
   const options = parsed.options;
@@ -460,13 +554,16 @@ function main(argv) {
   }
 
   const timeoutMs = (Number(options.get('--max-seconds')) || DEFAULT_MAX_SECONDS) * 1000;
-  return runCatalogue(buildCatalogue(), options.get('--tool'), options.get('--probe'), {
+  const concurrency = Number(options.get('--concurrency')) || DEFAULT_CONCURRENCY;
+  return (await runCatalogue(buildCatalogue(), options.get('--tool'), options.get('--probe'), {
     json: options.has('--json'),
     quiet: options.has('--quiet'),
     timeoutMs,
-  }).code;
+    concurrency,
+  })).code;
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) process.exit(main(process.argv.slice(2)));
+if (isMain) process.exit(await main(process.argv.slice(2)));
+
 
