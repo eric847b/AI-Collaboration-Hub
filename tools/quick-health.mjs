@@ -155,7 +155,10 @@ export function enginesVerdict(minStr, runtimeStr) {
 export function probeVerdict(probe) {
   if (probe.status === 'ok') return 'ok';
   if (probe.status === 'fail') return 'fail';
-  return 'warn'; // warn, skip, absent, anything else
+  if (probe.status === 'warn') return 'warn';
+  if (probe.status === 'skip') return 'warn';
+  if (probe.status === 'absent') return 'warn';
+  return 'warn'; // anything else maps to warn
 }
 
 function readJson(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } }
@@ -624,6 +627,13 @@ async function selfTest(io) {
 
   io.stdout(`self-test: ${passed} passed, ${failed} failed\n`);
   return failed ? 1 : 0;
+}
+
+// Helper: run a CLI path once, avoiding duplicate invocations in self-test.
+export async function runOnce(argv) {
+  let out = '';
+  const io = { stdout: (s) => { out += s; }, stderr: (s) => { out += s; } };
+  return run(argv, io).then((code) => ({ code, out }));
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
