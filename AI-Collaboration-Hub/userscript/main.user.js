@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         AI Building Collaboration Hub v5.8
+// @name         AI Building Collaboration Hub v5.9
 // @namespace    eric.collabhub
-// @version      5.8
+// @version      5.9
 // @description  Ultimate Autonomous Self-Evolve-Dash + Real GitHub API + Workflow Dispatch + Self-Diagnosis + Status
 // @match        *://*/*
 // @grant        GM_getValue
@@ -70,7 +70,7 @@ const ghCall = async (endpoint, method="GET", body=null) => {
 };
 
 const Hub={
-  v:"5.8",
+  v:"5.9",
   agents:{},
   capabilities:{},
   memory:[],
@@ -173,9 +173,9 @@ Hub.ingestAllGitHub("eric847b");
 
 window.Hub=Hub;
 
-GM_registerMenuCommand("🌌 Open Self-Evolve-Dash v5.8",()=>{let d=document.getElementById("h");if(d){d.style.display="flex";return}
+GM_registerMenuCommand("🌌 Open Self-Evolve-Dash v5.9",()=>{let d=document.getElementById("h");if(d){d.style.display="flex";return}
 d=document.createElement("div");d.id="h";d.style=`position:fixed;inset:8px;background:#0a0c14;color:#eee;border-radius:20px;z-index:2147483647;display:flex;flex-direction:column;border:2px solid #0af;box-shadow:0 0 80px rgba(0,170,255,0.8);overflow:hidden`;
-d.innerHTML=`<div style="padding:14px;background:linear-gradient(#1a1f2e,#4a2a6e);text-align:center;font-weight:bold">🌌 Self-Evolve-Dash v5.8</div>
+d.innerHTML=`<div style="padding:14px;background:linear-gradient(#1a1f2e,#4a2a6e);text-align:center;font-weight:bold">🌌 Self-Evolve-Dash v5.9</div>
 <div style="padding:8px 12px;background:#111;font-size:13px" id="s">C:<span id="cc"></span> M:<span id="mm"></span> N:<span id="nn"></span></div>
 <svg id="g" width="100%" height="160" style="background:#111"></svg>
 <textarea id="i" style="margin:8px 12px;background:#111;color:#fff;border-radius:12px;padding:14px;min-height:100px" placeholder="Type or speak to the Nexus..."></textarea>
@@ -193,5 +193,5 @@ const updateStats=()=>{const s=Hub.diagnose();d.querySelector("#cc").textContent
 updateStats();draw();
 });
 
-console.log("%cAI Hub v5.8 — Strongest Ideas Live. Fully Autonomous.","color:#0ff");
+console.log("%cAI Hub v5.9 — Autonomous Choice Live. Fully Autonomous.","color:#0ff");
 })();
