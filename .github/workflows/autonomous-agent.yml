@@ -16,24 +16,29 @@ on:
     - cron: '0 */2 * * *'
   push:
     branches: [main]
-  issues:
-    types: [opened, edited, reopened]
-  pull_request:
-    types: [opened, synchronize, reopened]
+  # NOTE: pull_request trigger intentionally removed.
+  # Privileged agent code must not run on untrusted PR events (#931).
 
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+  contents: read          # default least privilege
   actions: read
+  # Write permissions elevated only in specific trusted jobs below if needed
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
+
 jobs:
   agent:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Only elevate permissions when running from a trusted ref
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: read
+    if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
