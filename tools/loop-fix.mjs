@@ -61,6 +61,14 @@ const RULES = {
       return header + content;
     },
   },
+  'no-console': {
+    label: 'remove all console.* statements',
+    run: (content) => content.replace(/\bconsole\.[a-zA-Z_$][a-zA-Z0-9_$]*\([^)]*\)/g, ''),
+  },
+  'remove-debugger': {
+    label: 'remove debugger statements',
+    run: (content) => content.replace(/\bdebugger\s*;?\s*/g, ''),
+  },
 };
 
 /**
