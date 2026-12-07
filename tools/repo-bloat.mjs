@@ -43,7 +43,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const TOOL_VERSION = '1.1.0';
+const TOOL_VERSION = '2.0.0';
 const DEFAULT_LEDGER = path.join('docs', 'metrics', 'repo-bloat-history.json');
 const DEFAULT_THRESHOLD_PCT = 10;
 const DEFAULT_MAX_FILE_MB = 1;

@@ -11,23 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOOL_VERSION = '5.0.0';
-const FLAG_DECLARATIONS = [
-  ['--help', 'exit 0'], ['-h', 'alias of --help'],
-  ['--version', 'exit 0'], ['-V', 'alias of --version'],
-  ['--strict', 'promote warn to fail'],
-  ['--quiet', 'verdict line only'],
-  ['--json', 'machine-readable report'],
-  ['--only <ids>', 'comma-separated check ids'],
-  ['--list', 'print available check ids'],
-  ['--fail-fast', 'stop at first fail/warn'],
-  ['--verbose', 'print per-check timing'],
-  ['--list-checks', 'alias of --list'],
-  ['--count', 'print check count only'],
-  ['--sort', 'sort order: id|level (default id)'],
-  ['--no-suggestions', 'suppress suggestion hints'],
-  ['--self-test', 'run built-in checks and exit'],
-  ['--sym', 'show summary-only (alias for --count --quiet)'],
-];
+const FLAG_DECLARATIONS=[["--help","exit 0",0],["-h","alias of --help",0],["--version","exit 0",0],["-V","alias of --version",0],["--strict","promote warn to fail",0],["--quiet","verdict line only",0],["--json","machine-readable report",0],["--only <ids>","comma-separated check ids",0],["--list","print available check ids",0],["--fail-fast","stop at first fail/warn",0],["--verbose","print per-check timing",0],["--list-checks","alias of --list",0],["--count","print check count only",0],["--sort","sort order: id|level (default id)",0],["--no-suggestions","suppress suggestion hints",0],["--self-test","run built-in checks and exit",0]];
 const SUGGESTIONS = {
   configs: 'npm run gate',
   workflows: 'actionlint .github/workflows/*.yml',
@@ -56,6 +40,9 @@ const SUGGESTIONS = {
   changelog: 'add CHANGELOG.md',
   contributing: 'add CONTRIBUTING.md',
   devcontainer: 'add .devcontainer/ config',
+  'loop-orch': 'node tools/loop-orchestrator.mjs --self-test',
+  'loop-fix': 'node tools/loop-fix.mjs --self-test',
+  vexp: 'restore or initialize the daemon-owned .vexp directory',
   nvmrc: 'add .nvmrc pinning Node 26',
   baselines: 'node tools/check-doc-links.mjs --update-baseline',
   doclinks: 'node tools/check-doc-links.mjs',
@@ -101,7 +88,7 @@ function gitSnapshot() {
   _gitSnapshot = snap;
   return snap;
 }
-const ALL_CHECK_IDS = ['configs', 'workflows', 'lockfiles', 'engines', 'hooks', 'handoff', 'handoffmd', 'wiring', 'bloat', 'stray', 'dashboard', 'tmpfiles', 'nodemodules', 'roadmap', 'status', 'verifytools', 'agentsmd', 'gitclean', 'branch', 'gitremote', 'gitignore', 'rootpkg', 'readme', 'license', 'changelog', 'contributing', 'devcontainer', 'nvmrc', 'baselines', 'doclinks'];
+const ALL_CHECK_IDS = ['configs', 'workflows', 'lockfiles', 'engines', 'hooks', 'handoff', 'handoffmd', 'wiring', 'bloat', 'stray', 'dashboard', 'tmpfiles', 'nodemodules', 'roadmap', 'status', 'verifytools', 'agentsmd', 'gitclean', 'branch', 'gitremote', 'gitignore', 'rootpkg', 'readme', 'license', 'changelog', 'contributing', 'devcontainer', 'loop-orch', 'loop-fix', 'vexp', 'nvmrc', 'baselines', 'doclinks'];
 
 export function parseArgs(argv) {
   const opts = { strict: false, quiet: false, json: false, only: null, list: false, help: false, version: false, selfTest: false, failFast: false, noSuggestions: false, sort: 'id', count: false, verbose: false, listChecks: false };
@@ -171,7 +158,10 @@ export function enginesVerdict(minStr, runtimeStr) {
 export function probeVerdict(probe) {
   if (probe.status === 'ok') return 'ok';
   if (probe.status === 'fail') return 'fail';
-  return 'warn'; // warn, skip, absent, anything else
+  if (probe.status === 'warn') return 'warn';
+  if (probe.status === 'skip') return 'warn';
+  if (probe.status === 'absent') return 'warn';
+  return 'warn'; // anything else maps to warn
 }
 
 function readJson(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } }
@@ -420,6 +410,44 @@ function checkDevcontainer() {
   return { id: 'devcontainer', label: 'devcontainer', level: 'ok', detail: '.devcontainer present', findings: [] };
 }
 
+function checkLoopOrchestrator() {
+  const file = path.join(ROOT, 'tools', 'loop-orchestrator.mjs');
+  if (!fs.existsSync(file)) return { id: 'loop-orch', label: 'loop-orchestrator', level: 'warn', detail: 'tools/loop-orchestrator.mjs missing', findings: [] };
+  // Verify it's valid JS by checking it starts with #!/usr/bin/env node or has import statements
+  const raw = fs.readFileSync(file, 'utf8');
+  if (raw.startsWith('#!') || raw.includes('import ') || raw.includes('from \'node:')) {
+    return { id: 'loop-orch', label: 'loop-orchestrator', level: 'ok', detail: 'loop-orchestrator.mjs present with valid structure', findings: [] };
+  }
+  return { id: 'loop-orch', label: 'loop-orchestrator', level: 'warn', detail: 'loop-orchestrator.mjs present but structure unclear', findings: [] };
+}
+
+function checkLoopFix() {
+  const file = path.join(ROOT, 'tools', 'loop-fix.mjs');
+  if (!fs.existsSync(file)) return { id: 'loop-fix', label: 'loop-fix', level: 'warn', detail: 'tools/loop-fix.mjs missing', findings: [] };
+  const raw = fs.readFileSync(file, 'utf8');
+  if (raw.startsWith('#!') && raw.includes('RULES')) {
+    return { id: 'loop-fix', label: 'loop-fix', level: 'ok', detail: 'loop-fix.mjs present with valid structure', findings: [] };
+  }
+  return { id: 'loop-fix', label: 'loop-fix', level: 'warn', detail: 'loop-fix.mjs present but structure unclear', findings: [] };
+}
+
+function checkVexpDaemon() {
+  // Durable rule 7: .vexp/** is daemon-owned — observe only, never edit
+  const dir = path.join(ROOT, '.vexp');
+  if (!fs.existsSync(dir)) return { id: 'vexp', label: 'vexp-daemon', level: 'warn', detail: '.vexp directory missing (daemon-owned)', findings: [] };
+  // Check it's not being edited by looking for manifest.json that daemon maintains
+  const manifest = path.join(dir, 'manifest.json');
+  if (fs.existsSync(manifest)) {
+    try {
+      const content = fs.readFileSync(manifest, 'utf8');
+      // Just verify it exists and is valid — daemon owns it
+      JSON.parse(content);
+      return { id: 'vexp', label: 'vexp-daemon', level: 'ok', detail: '.vexp manifest.json present (daemon-maintained)', findings: [] };
+    } catch { return { id: 'vexp', label: 'vexp-daemon', level: 'warn', detail: '.vexp manifest.json exists but is invalid', findings: [] }; }
+  }
+  return { id: 'vexp', label: 'vexp-daemon', level: 'ok', detail: '.vexp directory present (daemon-owned, no manifest)', findings: [] };
+}
+
 function checkNvmrc() {
   const candidates = ['.nvmrc', '.node-version'];
   let found = null;
@@ -462,7 +490,7 @@ function checkBloat() {
   return { id: 'bloat', label: 'bloat', level: findings.length ? 'fail' : 'ok', detail: findings.join('; ') || detail, findings };
 }
 
-const CHECKS = [checkConfigs, checkWorkflows, checkLockfiles, checkEngines, checkHooks, checkHandoff, checkHandoffMd, checkWiring, checkBloat, checkStray, checkDashboard, checkTmpFiles, checkNodeModules, checkRoadmap, checkStatus, checkVerifyTools, checkAgentsMd, checkGitClean, checkBranch, checkGitRemote, checkGitIgnore, checkRootPkg, checkReadme, checkLicense, checkChangelog, checkContributing, checkDevcontainer, checkNvmrc, checkBaselines, checkDocLinks];
+const CHECKS = [checkConfigs, checkWorkflows, checkLockfiles, checkEngines, checkHooks, checkHandoff, checkHandoffMd, checkWiring, checkBloat, checkStray, checkDashboard, checkTmpFiles, checkNodeModules, checkRoadmap, checkStatus, checkVerifyTools, checkAgentsMd, checkGitClean, checkBranch, checkGitRemote, checkGitIgnore, checkRootPkg, checkReadme, checkLicense, checkChangelog, checkContributing, checkDevcontainer, checkLoopOrchestrator, checkLoopFix, checkVexpDaemon, checkNvmrc, checkBaselines, checkDocLinks];
 
 export function buildReport(opts) {
   let checks = CHECKS.map((fn) => {
@@ -640,6 +668,13 @@ async function selfTest(io) {
 
   io.stdout(`self-test: ${passed} passed, ${failed} failed\n`);
   return failed ? 1 : 0;
+}
+
+// Helper: run a CLI path once, avoiding duplicate invocations in self-test.
+export async function runOnce(argv) {
+  let out = '';
+  const io = { stdout: (s) => { out += s; }, stderr: (s) => { out += s; } };
+  return run(argv, io).then((code) => ({ code, out }));
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

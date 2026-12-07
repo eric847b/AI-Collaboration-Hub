@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Mutation Probe Tool v5
+ * Mutation Probe Tool v8
  *
  * Proves a tool's OWN self-test guards actually bite:
  * runs the target's --self-test twice â€” once UNMODIFIED (control, must exit 0)
@@ -29,6 +29,14 @@
  *   --list-probes       list available probes and exit 0
  *   --self-test         assert this tool's own verdict logic; exit 0/1
  *   --concurrency <n>   bound on parallel probe executions (default 6)
+ *
+ * Concurrency safety:
+ *   Probes run in a bounded pool but are additionally serialized per real
+ *   tool file via per-tool locks (withToolLock). Several catalogue entries
+ *   may point at the same file (e.g. quick-health.mjs x2, repo-bloat.mjs x2);
+ *   without that serialization concurrent control+mutation runs clobber each
+ *   other's pid-based backups and run self-tests on each other's mutated
+ *   content, producing false CAUGHT / SURVIVED verdicts.
  */
 
 import fs from 'node:fs';
@@ -38,7 +46,7 @@ import { execFile, execFileSync } from 'node:child_process';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOOLS_DIR = path.join(ROOT, 'tools');
-const TOOL_VERSION = '7.0.0';
+const TOOL_VERSION = '8.0.0';
 const DEFAULT_MAX_SECONDS = 120;
 const DEFAULT_CONCURRENCY = 6;
 // Bounded concurrency for probe execution. Probes target disjoint tool files,
@@ -47,6 +55,32 @@ const DEFAULT_CONCURRENCY = 6;
 // could not practically run in CI. A 6-wide pool matches the verify-tools
 // pattern (38 serial cold-starts >30 s -> ~6.4 s).
 const PROBE_CONCURRENCY = DEFAULT_CONCURRENCY;
+
+// Per-tool in-flight locks. Probes target real tool files on disk; several
+// catalogue entries may point at the same tool (e.g. quick-health.mjs x2,
+// repo-bloat.mjs x2). Without serialization, concurrent probes on the same
+// file clobber each other's pid-based backups and run self-tests on each
+// other's mutated content, producing false CAUGHT/SURVIVED verdicts. Locking
+// per tool serializes control + mutation runs on that file while letting
+// different tools run in parallel.
+const toolLocks = new Map();
+
+async function withToolLock(toolPath, op) {
+  const fullPath = path.resolve(TOOLS_DIR, toolPath);
+  const previous = toolLocks.get(fullPath) || Promise.resolve();
+  let release;
+  const lock = new Promise((resolve) => {
+    release = resolve;
+  });
+  toolLocks.set(fullPath, lock);
+  try {
+    await previous;
+    return await op();
+  } finally {
+    toolLocks.delete(fullPath);
+    release();
+  }
+}
 
 const FLAG_DECLARATIONS = [
   ['--help', 'print this text and exit 0'],
@@ -273,46 +307,54 @@ function applyMutationTo(toolPath, from, to) {
 async function runProbe(probe, timeoutMs) {
   const results = [];
   const fullPath = path.resolve(TOOLS_DIR, probe.tool);
-  const originalSrc = fs.readFileSync(fullPath, 'utf8');
 
-  // Control: unmodified --self-test must exit 0.
-  const control = await runTool(probe.tool, ['--self-test'], timeoutMs);
-  const controlPass = control.exitCode === 0;
+  // Serialize control + mutation runs on the same real tool file. Without
+  // this, concurrent probes targeting one tool (e.g. quick-health.mjs x2,
+  // repo-bloat.mjs x2) clobber each other's pid-based backups and run
+  // self-tests on each other's mutated content, producing false CAUGHT /
+  // SURVIVED verdicts — the cleanup race this branch fixes.
+  return withToolLock(probe.tool, async () => {
+    const originalSrc = fs.readFileSync(fullPath, 'utf8');
 
-  for (const m of probe.mutations) {
-    let backup = null;
-    try {
-      backup = applyMutationTo(probe.tool, m.from, m.to);
-      const r = await runTool(probe.tool, ['--self-test'], timeoutMs);
-      results.push({
-        id: probe.id,
-        tool: probe.tool,
-        from: m.from,
-        to: m.to,
-        why: m.why,
-        caught: r.exitCode !== 0,
-        out: r.out,
-      });
-    } catch (e) {
-      results.push({
-        id: probe.id,
-        tool: probe.tool,
-        from: m.from,
-        to: m.to,
-        why: m.why,
-        caught: false,
-        drift: true,
-        out: e.message,
-      });
-    } finally {
-      // Always restore from the ground-truth snapshot captured before any
-      // mutation; the backup file is secondary and removed either way.
-      try { fs.writeFileSync(fullPath, originalSrc, 'utf8'); } catch {}
-      try { if (backup && fs.existsSync(backup)) fs.unlinkSync(backup); } catch {}
+    // Control: unmodified --self-test must exit 0.
+    const control = await runTool(probe.tool, ['--self-test'], timeoutMs);
+    const controlPass = control.exitCode === 0;
+
+    for (const m of probe.mutations) {
+      let backup = null;
+      try {
+        backup = applyMutationTo(probe.tool, m.from, m.to);
+        const r = await runTool(probe.tool, ['--self-test'], timeoutMs);
+        results.push({
+          id: probe.id,
+          tool: probe.tool,
+          from: m.from,
+          to: m.to,
+          why: m.why,
+          caught: r.exitCode !== 0,
+          out: r.out,
+        });
+      } catch (e) {
+        results.push({
+          id: probe.id,
+          tool: probe.tool,
+          from: m.from,
+          to: m.to,
+          why: m.why,
+          caught: false,
+          drift: true,
+          out: e.message,
+        });
+      } finally {
+        // Always restore from the ground-truth snapshot captured before any
+        // mutation; the backup file is secondary and removed either way.
+        try { fs.writeFileSync(fullPath, originalSrc, 'utf8'); } catch {}
+        try { if (backup && fs.existsSync(backup)) fs.unlinkSync(backup); } catch {}
+      }
     }
-  }
 
-  return { tool: probe.tool, controlPass, controlOut: control.out, mutants: results };
+    return { tool: probe.tool, controlPass, controlOut: control.out, mutants: results };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -386,6 +428,31 @@ process.exit(0);
     timeoutMs
   );
   check(badControl.controlPass === false, 'self-test failing control should be controlPass=false');
+
+  // Concurrency regression: two probes on the SAME real fixture must serialize.
+  // Without the per-tool lock, concurrent control+mutation runs clobber each
+  // other's backups and mutate each other's source, producing false CAUGHT /
+  // SURVIVED verdicts. Both probes here target ONE fixture whose self-test
+  // passes normally and fails under mutation, so each must independently see
+  // CAUGHT.
+  const raceSrc = `#!/usr/bin/env node
+const code = 0;
+process.exit(code);
+`;
+  writeSelfTestFixture('probe-race.mjs', raceSrc);
+  const raceA = runProbe(
+    { id: 'st-race-a', tool: '.tmp/mutation-probe-selftest/probe-race.mjs', mutations: [{ from: 'process.exit(code);', to: 'process.exit(1);', why: 'exit 0 -> 1' }] },
+    timeoutMs
+  );
+  const raceB = runProbe(
+    { id: 'st-race-b', tool: '.tmp/mutation-probe-selftest/probe-race.mjs', mutations: [{ from: 'process.exit(code);', to: 'process.exit(1);', why: 'exit 0 -> 1' }] },
+    timeoutMs
+  );
+  const [ra, rb] = await Promise.all([raceA, raceB]);
+  check(ra.controlPass === true, 'race control A should pass');
+  check(rb.controlPass === true, 'race control B should pass');
+  check(ra.mutants.length === 1 && ra.mutants[0].caught === true, 'race mutant A should be CAUGHT');
+  check(rb.mutants.length === 1 && rb.mutants[0].caught === true, 'race mutant B should be CAUGHT');
 
   // Cleanup synthetic fixtures
   try { fs.rmSync(SELFTEST_DIR, { recursive: true, force: true }); } catch {}
