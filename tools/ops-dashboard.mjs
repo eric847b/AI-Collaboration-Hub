@@ -422,7 +422,7 @@ function machineReportsSection() {
 // A missing output, a missing marker, or an unparseable stamp all count as
 // stale so the failure is always actionable ("regenerate the dashboard").
 
-const MARKER_RE = /^<!-- ops-section:([a-z0-9-]+) ts:(\S+) -->$/;
+const MARKER_RE = /^<!-- ops-section:([A-Za-z0-9-]+) ts:(\S+) -->$/;
 const SECTION_IDS = ['workflows', 'tooling', 'bundle', 'coverage', 'repo-bloat', 'flakes', 'parity', 'doclinks', 'extension', 'machine-reports', 'telemetry'];
 
 function parseFreshness(raw) {

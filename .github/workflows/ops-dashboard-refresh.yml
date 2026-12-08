@@ -5,12 +5,18 @@ on:
     - cron: "0 4 * * *"  # Daily at 4:00 AM UTC
   workflow_dispatch:  # Manual trigger
   push:
+    # main only: pushes to PR branches never publish the dashboard.
+    branches: [main]
     paths:
       - "docs/**"
       - "tools/**"
       - ".github/workflows/**"
       - "package.json"
       - "package-lock.json"
+      # Loop guard: the dashboard's own commit must not re-trigger this
+      # workflow. (Negative patterns are allowed inside `paths`; `paths` and
+      # `paths-ignore` cannot be combined on the same event.)
+      - "!docs/metrics/OPS-DASHBOARD.md"
 
 # Prevent duplicate runs
 concurrency:
@@ -40,8 +46,21 @@ jobs:
         shell: pwsh
         run: ./tools/workspace-gate.ps1
 
+      # `--refresh` restamps every section even when nothing changed, so the
+      # result always differs and always becomes a PR. Use it only for the
+      # daily schedule and manual dispatch (the documented stale-dashboard
+      # self-heal). Push-triggered runs regenerate idempotently: unchanged
+      # sections keep their stamps and a fully unchanged run writes nothing,
+      # so no PR is opened.
       - name: Regenerate OPS Dashboard
-        run: node tools/ops-dashboard.mjs --refresh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            node tools/ops-dashboard.mjs
+          else
+            node tools/ops-dashboard.mjs --refresh
+          fi
 
       - name: Verify Dashboard Freshness
         run: node tools/ops-dashboard.mjs --check
