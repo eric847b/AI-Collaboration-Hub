@@ -11,8 +11,10 @@ on:
       - 'self-evolve-dash/public/**'
       - 'self-evolve-dash/package.json'
       - 'tools/bundle-trend.cjs'
-      - 'docs/metrics/bundle-history.json'
       - '.github/workflows/performance-monitoring.yml'
+      # Loop guard: the ledger PR landing on main must not re-run this
+      # workflow (which would record another snapshot and open another PR).
+      - '!docs/metrics/bundle-history.json'
   pull_request:
     paths:
       - 'nexus-infinity-hub/src/**'
@@ -42,7 +44,9 @@ jobs:
       NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: "20000"
       NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: "120000"
     permissions:
+      # Writes go only to the ci/bundle-history branch + its PR (issue #948).
       contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -81,6 +85,22 @@ jobs:
           # Unset/empty -> the tool emits only ::error:: annotations. Scoped to
           # this step deliberately: workflow-level secret env trips WF012.
           BUNDLE_ALERT_WEBHOOK: ${{ secrets.BUNDLE_ALERT_WEBHOOK }}
+      # Every main push rebuilds the ledger branch from main, so first carry
+      # forward snapshots still waiting in an open ledger PR (otherwise the
+      # force-push below would drop them). A closed/merged PR is ignored.
+      - name: Carry forward unmerged ledger snapshots (main pushes only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="ci/bundle-history"
+          OPEN=$(gh pr list --head "$BRANCH" --state open --json number --jq 'length')
+          if [ "$OPEN" != "0" ] && git fetch --depth=1 origin "$BRANCH"; then
+            git checkout FETCH_HEAD -- docs/metrics/bundle-history.json
+            echo "carried forward ledger from open PR on $BRANCH"
+          else
+            echo "no open ledger PR; starting from main"
+          fi
       - name: Record snapshot
         run: node tools/bundle-trend.cjs collect --note "ci:${{ github.event_name }}"
       - name: Upload metrics artifact
@@ -90,15 +110,31 @@ jobs:
           name: bundle-history
           path: docs/metrics/bundle-history.json
           if-no-files-found: ignore
-      - name: Commit ledger (main pushes only)
+      # Never push to main (issue #948): commit the ledger to a dedicated
+      # branch and open/update one review-gated PR. No auto-merge.
+      - name: Open or update ledger PR (main pushes only, no direct main push)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          BRANCH="ci/bundle-history"
+          LEDGER="docs/metrics/bundle-history.json"
+          if git diff --quiet HEAD -- "$LEDGER"; then
+            echo "ledger unchanged"
+            exit 0
+          fi
           git config user.name "workspace-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/metrics/bundle-history.json
-          if git diff --cached --quiet; then
-            echo "ledger unchanged"
+          git checkout -b "$BRANCH"
+          git add "$LEDGER"
+          git commit -m "chore(perf): record bundle snapshot"
+          git push -u origin "$BRANCH" --force
+          if [ "$(gh pr list --head "$BRANCH" --state open --json number --jq 'length')" = "0" ]; then
+            gh pr create \
+              --title "chore(perf): record bundle snapshot" \
+              --body "Automated bundle-size ledger update from Performance Monitoring. Review-gated; no direct main push, no auto-merge (issue #948)." \
+              --base main \
+              --head "$BRANCH"
           else
-            git commit -m "chore(perf): record bundle snapshot [skip ci]"
-            git push
+            echo "ledger PR already open for $BRANCH (updated)"
           fi
