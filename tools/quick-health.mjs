@@ -404,8 +404,9 @@ function checkDevcontainer() {
 }
 
 function checkLoopOrchestrator() {
-  if (!fs.existsSync(new URL('./loop-orchestrator.mjs', import.meta.url))) return { id: 'loop-orch', label: 'loop-orchestrator', level: 'warn', detail: 'tools/loop-orchestrator.mjs missing', findings: [] };
-  const raw = fs.readFileSync(new URL('./loop-orchestrator.mjs', import.meta.url), 'utf8');
+  const file = path.join(ROOT, 'tools', 'loop-orchestrator.mjs');
+  if (!fs.existsSync(file)) return { id: 'loop-orch', label: 'loop-orchestrator', level: 'warn', detail: 'tools/loop-orchestrator.mjs missing', findings: [] } // nosemgrep: javascript.pathtraversal.rule-non-literal-fs-filename -- fixed literal path under repo ROOT, no user input
+  const raw = fs.readFileSync(file, 'utf8'); // nosemgrep: javascript.pathtraversal.rule-non-literal-fs-filename -- fixed literal path under repo ROOT, no user input
   if (raw.startsWith('#!') || raw.includes('import ') || raw.includes("from 'node:")) {
     return { id: 'loop-orch', label: 'loop-orchestrator', level: 'ok', detail: 'loop-orchestrator.mjs present with valid structure', findings: [] };
   }
@@ -413,8 +414,9 @@ function checkLoopOrchestrator() {
 }
 
 function checkLoopFix() {
-  if (!fs.existsSync(new URL('./loop-fix.mjs', import.meta.url))) return { id: 'loop-fix', label: 'loop-fix', level: 'warn', detail: 'tools/loop-fix.mjs missing', findings: [] };
-  const raw = fs.readFileSync(new URL('./loop-fix.mjs', import.meta.url), 'utf8');
+  const file = path.join(ROOT, 'tools', 'loop-fix.mjs');
+  if (!fs.existsSync(file)) return { id: 'loop-fix', label: 'loop-fix', level: 'warn', detail: 'tools/loop-fix.mjs missing', findings: [] } // nosemgrep: javascript.pathtraversal.rule-non-literal-fs-filename -- fixed literal path under repo ROOT, no user input
+  const raw = fs.readFileSync(file, 'utf8'); // nosemgrep: javascript.pathtraversal.rule-non-literal-fs-filename -- fixed literal path under repo ROOT, no user input
   if (raw.startsWith('#!') && raw.includes('RULES')) {
     return { id: 'loop-fix', label: 'loop-fix', level: 'ok', detail: 'loop-fix.mjs present with valid structure', findings: [] };
   }
@@ -423,10 +425,12 @@ function checkLoopFix() {
 
 function checkVexpDaemon() {
   // .vexp/** is daemon-owned — observe only, never edit.
-  if (!fs.existsSync(new URL('../.vexp/', import.meta.url))) return { id: 'vexp', label: 'vexp-daemon', level: 'warn', detail: '.vexp directory missing (daemon-owned)', findings: [] };
-  if (fs.existsSync(new URL('../.vexp/manifest.json', import.meta.url))) {
+  const dir = path.join(ROOT, '.vexp');
+  if (!fs.existsSync(dir)) return { id: 'vexp', label: 'vexp-daemon', level: 'warn', detail: '.vexp directory missing (daemon-owned)', findings: [] } // nosemgrep: javascript.pathtraversal.rule-non-literal-fs-filename -- fixed literal path under repo ROOT, no user input
+  const manifest = path.join(dir, 'manifest.json');
+  if (fs.existsSync(manifest)) { // nosemgrep: javascript.pathtraversal.rule-non-literal-fs-filename -- fixed literal path under repo ROOT, no user input
     try {
-      JSON.parse(fs.readFileSync(new URL('../.vexp/manifest.json', import.meta.url), 'utf8'));
+      JSON.parse(fs.readFileSync(manifest, 'utf8')); // nosemgrep: javascript.pathtraversal.rule-non-literal-fs-filename -- fixed literal path under repo ROOT, no user input
       return { id: 'vexp', label: 'vexp-daemon', level: 'ok', detail: '.vexp manifest.json present (daemon-maintained)', findings: [] };
     } catch { return { id: 'vexp', label: 'vexp-daemon', level: 'warn', detail: '.vexp manifest.json exists but is invalid', findings: [] }; }
   }
