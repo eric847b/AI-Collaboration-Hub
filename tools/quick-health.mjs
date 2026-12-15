@@ -404,7 +404,7 @@ function checkDevcontainer() {
 }
 
 function checkLoopOrchestrator() {
-  const file = path.join(ROOT, 'tools', 'loop-orchestrator.mjs');
+  const file = new URL('./loop-orchestrator.mjs', import.meta.url);
   if (!fs.existsSync(file)) return { id: 'loop-orch', label: 'loop-orchestrator', level: 'warn', detail: 'tools/loop-orchestrator.mjs missing', findings: [] };
   const raw = fs.readFileSync(file, 'utf8');
   if (raw.startsWith('#!') || raw.includes('import ') || raw.includes("from 'node:")) {
@@ -414,7 +414,7 @@ function checkLoopOrchestrator() {
 }
 
 function checkLoopFix() {
-  const file = path.join(ROOT, 'tools', 'loop-fix.mjs');
+  const file = new URL('./loop-fix.mjs', import.meta.url);
   if (!fs.existsSync(file)) return { id: 'loop-fix', label: 'loop-fix', level: 'warn', detail: 'tools/loop-fix.mjs missing', findings: [] };
   const raw = fs.readFileSync(file, 'utf8');
   if (raw.startsWith('#!') && raw.includes('RULES')) {
@@ -425,9 +425,9 @@ function checkLoopFix() {
 
 function checkVexpDaemon() {
   // .vexp/** is daemon-owned — observe only, never edit.
-  const dir = path.join(ROOT, '.vexp');
+  const dir = new URL('../.vexp/', import.meta.url);
   if (!fs.existsSync(dir)) return { id: 'vexp', label: 'vexp-daemon', level: 'warn', detail: '.vexp directory missing (daemon-owned)', findings: [] };
-  const manifest = path.join(dir, 'manifest.json');
+  const manifest = new URL('manifest.json', dir);
   if (fs.existsSync(manifest)) {
     try {
       JSON.parse(fs.readFileSync(manifest, 'utf8'));
