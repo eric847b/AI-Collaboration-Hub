@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const TOOL_VERSION = '4.47.0';
+const TOOL_VERSION = '4.48.0';
 const FLAG_DECLARATIONS = [
   ['--help', 'exit 0'], ['-h', 'alias of --help'],
   ['--version', 'exit 0'], ['-V', 'alias of --version'],
@@ -55,6 +55,9 @@ const SUGGESTIONS = {
   changelog: 'add CHANGELOG.md',
   contributing: 'add CONTRIBUTING.md',
   devcontainer: 'add .devcontainer/ config',
+  'loop-orch': 'node tools/loop-orchestrator.mjs --self-test',
+  'loop-fix': 'node tools/loop-fix.mjs --self-test',
+  vexp: 'restore or initialize the daemon-owned .vexp directory',
   nvmrc: 'add .nvmrc pinning Node 26',
   baselines: 'node tools/check-doc-links.mjs --update-baseline (and siblings)',
   doclinks: 'node tools/check-doc-links.mjs',
@@ -81,7 +84,7 @@ function gitSnapshot() {
   _gitSnapshot = snap;
   return snap;
 }
-const ALL_CHECK_IDS = ['configs', 'workflows', 'lockfiles', 'engines', 'hooks', 'handoff', 'handoffmd', 'wiring', 'bloat', 'stray', 'dashboard', 'tmpfiles', 'nodemodules', 'roadmap', 'status', 'verifytools', 'agentsmd', 'gitclean', 'branch', 'gitremote', 'gitignore', 'rootpkg', 'readme', 'license', 'changelog', 'contributing', 'devcontainer', 'nvmrc', 'baselines', 'doclinks'];
+const ALL_CHECK_IDS = ['configs', 'workflows', 'lockfiles', 'engines', 'hooks', 'handoff', 'handoffmd', 'wiring', 'bloat', 'stray', 'dashboard', 'tmpfiles', 'nodemodules', 'roadmap', 'status', 'verifytools', 'agentsmd', 'gitclean', 'branch', 'gitremote', 'gitignore', 'rootpkg', 'readme', 'license', 'changelog', 'contributing', 'devcontainer', 'loop-orch', 'loop-fix', 'vexp', 'nvmrc', 'baselines', 'doclinks'];
 
 export function parseArgs(argv) {
   const opts = { strict: false, quiet: false, json: false, only: null, list: false, help: false, version: false, selfTest: false, failFast: false, noSuggestions: false, sort: 'id', count: false, verbose: false, listChecks: false };
@@ -400,6 +403,40 @@ function checkDevcontainer() {
   return { id: 'devcontainer', label: 'devcontainer', level: 'ok', detail: '.devcontainer present', findings: [] };
 }
 
+function checkLoopOrchestrator() {
+  const file = path.join(ROOT, 'tools', 'loop-orchestrator.mjs');
+  if (!fs.existsSync(file)) return { id: 'loop-orch', label: 'loop-orchestrator', level: 'warn', detail: 'tools/loop-orchestrator.mjs missing', findings: [] };
+  const raw = fs.readFileSync(file, 'utf8');
+  if (raw.startsWith('#!') || raw.includes('import ') || raw.includes("from 'node:")) {
+    return { id: 'loop-orch', label: 'loop-orchestrator', level: 'ok', detail: 'loop-orchestrator.mjs present with valid structure', findings: [] };
+  }
+  return { id: 'loop-orch', label: 'loop-orchestrator', level: 'warn', detail: 'loop-orchestrator.mjs present but structure unclear', findings: [] };
+}
+
+function checkLoopFix() {
+  const file = path.join(ROOT, 'tools', 'loop-fix.mjs');
+  if (!fs.existsSync(file)) return { id: 'loop-fix', label: 'loop-fix', level: 'warn', detail: 'tools/loop-fix.mjs missing', findings: [] };
+  const raw = fs.readFileSync(file, 'utf8');
+  if (raw.startsWith('#!') && raw.includes('RULES')) {
+    return { id: 'loop-fix', label: 'loop-fix', level: 'ok', detail: 'loop-fix.mjs present with valid structure', findings: [] };
+  }
+  return { id: 'loop-fix', label: 'loop-fix', level: 'warn', detail: 'loop-fix.mjs present but structure unclear', findings: [] };
+}
+
+function checkVexpDaemon() {
+  // .vexp/** is daemon-owned — observe only, never edit.
+  const dir = path.join(ROOT, '.vexp');
+  if (!fs.existsSync(dir)) return { id: 'vexp', label: 'vexp-daemon', level: 'warn', detail: '.vexp directory missing (daemon-owned)', findings: [] };
+  const manifest = path.join(dir, 'manifest.json');
+  if (fs.existsSync(manifest)) {
+    try {
+      JSON.parse(fs.readFileSync(manifest, 'utf8'));
+      return { id: 'vexp', label: 'vexp-daemon', level: 'ok', detail: '.vexp manifest.json present (daemon-maintained)', findings: [] };
+    } catch { return { id: 'vexp', label: 'vexp-daemon', level: 'warn', detail: '.vexp manifest.json exists but is invalid', findings: [] }; }
+  }
+  return { id: 'vexp', label: 'vexp-daemon', level: 'ok', detail: '.vexp directory present (daemon-owned, no manifest)', findings: [] };
+}
+
 function checkNvmrc() {
   const candidates = ['.nvmrc', '.node-version'];
   let found = null;
@@ -442,7 +479,7 @@ function checkBloat() {
   return { id: 'bloat', label: 'bloat', level: findings.length ? 'fail' : 'ok', detail: findings.join('; ') || detail, findings };
 }
 
-const CHECKS = [checkConfigs, checkWorkflows, checkLockfiles, checkEngines, checkHooks, checkHandoff, checkHandoffMd, checkWiring, checkBloat, checkStray, checkDashboard, checkTmpFiles, checkNodeModules, checkRoadmap, checkStatus, checkVerifyTools, checkAgentsMd, checkGitClean, checkBranch, checkGitRemote, checkGitIgnore, checkRootPkg, checkReadme, checkLicense, checkChangelog, checkContributing, checkDevcontainer, checkNvmrc, checkBaselines, checkDocLinks];
+const CHECKS = [checkConfigs, checkWorkflows, checkLockfiles, checkEngines, checkHooks, checkHandoff, checkHandoffMd, checkWiring, checkBloat, checkStray, checkDashboard, checkTmpFiles, checkNodeModules, checkRoadmap, checkStatus, checkVerifyTools, checkAgentsMd, checkGitClean, checkBranch, checkGitRemote, checkGitIgnore, checkRootPkg, checkReadme, checkLicense, checkChangelog, checkContributing, checkDevcontainer, checkLoopOrchestrator, checkLoopFix, checkVexpDaemon, checkNvmrc, checkBaselines, checkDocLinks];
 
 export function buildReport(opts) {
   let checks = CHECKS.map((fn) => {
