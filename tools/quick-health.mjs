@@ -404,9 +404,8 @@ function checkDevcontainer() {
 }
 
 function checkLoopOrchestrator() {
-  const file = new URL('./loop-orchestrator.mjs', import.meta.url);
-  if (!fs.existsSync(file)) return { id: 'loop-orch', label: 'loop-orchestrator', level: 'warn', detail: 'tools/loop-orchestrator.mjs missing', findings: [] };
-  const raw = fs.readFileSync(file, 'utf8');
+  if (!fs.existsSync(new URL('./loop-orchestrator.mjs', import.meta.url))) return { id: 'loop-orch', label: 'loop-orchestrator', level: 'warn', detail: 'tools/loop-orchestrator.mjs missing', findings: [] };
+  const raw = fs.readFileSync(new URL('./loop-orchestrator.mjs', import.meta.url), 'utf8');
   if (raw.startsWith('#!') || raw.includes('import ') || raw.includes("from 'node:")) {
     return { id: 'loop-orch', label: 'loop-orchestrator', level: 'ok', detail: 'loop-orchestrator.mjs present with valid structure', findings: [] };
   }
@@ -414,9 +413,8 @@ function checkLoopOrchestrator() {
 }
 
 function checkLoopFix() {
-  const file = new URL('./loop-fix.mjs', import.meta.url);
-  if (!fs.existsSync(file)) return { id: 'loop-fix', label: 'loop-fix', level: 'warn', detail: 'tools/loop-fix.mjs missing', findings: [] };
-  const raw = fs.readFileSync(file, 'utf8');
+  if (!fs.existsSync(new URL('./loop-fix.mjs', import.meta.url))) return { id: 'loop-fix', label: 'loop-fix', level: 'warn', detail: 'tools/loop-fix.mjs missing', findings: [] };
+  const raw = fs.readFileSync(new URL('./loop-fix.mjs', import.meta.url), 'utf8');
   if (raw.startsWith('#!') && raw.includes('RULES')) {
     return { id: 'loop-fix', label: 'loop-fix', level: 'ok', detail: 'loop-fix.mjs present with valid structure', findings: [] };
   }
@@ -425,12 +423,10 @@ function checkLoopFix() {
 
 function checkVexpDaemon() {
   // .vexp/** is daemon-owned — observe only, never edit.
-  const dir = new URL('../.vexp/', import.meta.url);
-  if (!fs.existsSync(dir)) return { id: 'vexp', label: 'vexp-daemon', level: 'warn', detail: '.vexp directory missing (daemon-owned)', findings: [] };
-  const manifest = new URL('manifest.json', dir);
-  if (fs.existsSync(manifest)) {
+  if (!fs.existsSync(new URL('../.vexp/', import.meta.url))) return { id: 'vexp', label: 'vexp-daemon', level: 'warn', detail: '.vexp directory missing (daemon-owned)', findings: [] };
+  if (fs.existsSync(new URL('../.vexp/manifest.json', import.meta.url))) {
     try {
-      JSON.parse(fs.readFileSync(manifest, 'utf8'));
+      JSON.parse(fs.readFileSync(new URL('../.vexp/manifest.json', import.meta.url), 'utf8'));
       return { id: 'vexp', label: 'vexp-daemon', level: 'ok', detail: '.vexp manifest.json present (daemon-maintained)', findings: [] };
     } catch { return { id: 'vexp', label: 'vexp-daemon', level: 'warn', detail: '.vexp manifest.json exists but is invalid', findings: [] }; }
   }
