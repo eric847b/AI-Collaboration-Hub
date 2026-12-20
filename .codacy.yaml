@@ -1,0 +1,54 @@
+---
+# Codacy tuning for AI-Collaboration-Hub (2026-12-20).
+#
+# Why this file exists: Codacy ran on defaults and produced 5,833 open
+# issues, of which 3,216 (55%) were markdownlint style findings and 402
+# were the Opengrep non-literal-fs-filename rule firing on operator-run
+# CLI tooling with fixed paths. Real security catches (e.g. the Sept 2026
+# workflow script-injection fixes) must stay visible, so this file only
+# excludes proven noise, per engine, and nothing else.
+#
+# IMPORTANT: when a Codacy config file exists, ignore rules defined in
+# the Codacy UI no longer apply. The exclude_paths below replicate the
+# 13 UI ignore rules that existed before this file (verified via the
+# Codacy API ignored-files endpoint, 2026-12-20). Do not remove them
+# without checking the UI list again.
+exclude_paths:
+  - "ai-chat-websites/Userscripts/build/package.json"
+  - "ai-chat-websites/Userscripts/build/package-lock.json"
+  - "ai-chat-websites/Userscripts/build/vite.config.js"
+  - "VectorFS/releases/modules/compress.js"
+  - "VectorFS/releases/modules/replay.js"
+  - "VectorFS/releases/modules/scheduler.js"
+  - "VectorFS/releases/vectorfs.dense.user.js"
+  - "VectorFS/releases/vectorfs.kernel.user.js"
+  - "VectorFS/releases/vectorfs.max.user.js"
+  - "VectorFS/releases/vectorfs.min.user.js"
+  - "VectorFS/releases/vectorfs.readable.user.js"
+  - "VectorFS/releases/vectorfs.release.json"
+  - "VectorFS/releases/vectorfs.user.js"
+  # Archived legacy code; not built or shipped.
+  - "ai-chat-websites/Archive/**"
+
+engines:
+  # Markdown style only (line length, blank lines, list spacing).
+  # 3,216 of 5,833 open issues; no security or correctness value here.
+  markdownlint:
+    exclude_paths:
+      - "*.md"
+      - "**/*.md"
+  # Opengrep's non-literal-fs-filename rule cannot be disabled per-pattern
+  # from this file (dashboard-only), and nosemgrep comments are ignored.
+  # Scope it away from the specific operator-run CLI scripts where every
+  # finding was verified as fixed/literal paths (36 of the first 100
+  # findings were tools/quick-health.mjs alone), and from test fixtures.
+  # Opengrep still runs on everything else, including workflows.
+  opengrep:
+    exclude_paths:
+      - "tools/quick-health.mjs"
+      - "tools/repo-bloat.mjs"
+      - "tools/check-json-validity.mjs"
+      - "tools/bundle-trend.cjs"
+      - "tools/telemetry-export.mjs"
+      - "tools/workflow-audit.mjs"
+      - "**/__tests__/**"

@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit tuning for AI-Collaboration-Hub (2026-12-20).
+# Goal: keep real reviews, drop automation-PR and style noise.
+language: "en-US"
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  # Do not post a comment explaining every skipped review.
+  review_status: false
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+    # Automation dashboard-refresh PRs are timestamp-only; reviewing
+    # them only adds bot comments and notifications.
+    ignore_title_keywords:
+      - "auto-refresh OPS Dashboard"
+  path_filters:
+    - "!**/package-lock.json"
+    - "!**/*.lock"
+    - "!docs/metrics/OPS-DASHBOARD.md"
+  tools:
+    # Markdown/prose style is handled (and deliberately not gated) elsewhere.
+    markdownlint:
+      enabled: false
+    languagetool:
+      enabled: false
+chat:
+  auto_reply: true
