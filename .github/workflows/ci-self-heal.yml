@@ -69,7 +69,6 @@ jobs:
       - name: Proactive FailureSolver v3.4
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_FULL_PAT: ${{ secrets.GH_FULL_PAT }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           if [ -f .github/run_failure_solver.py ]; then
