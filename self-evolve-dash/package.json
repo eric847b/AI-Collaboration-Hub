@@ -101,7 +101,7 @@
     "vite": "^8.4.6"
   },
   "overrides": {
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.25",
     "browserslist": ">=4.28.8",
     "@xmldom/xmldom": ">=0.9.10",
     "decode-uri-component": ">=0.4.1",
