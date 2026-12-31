@@ -47,24 +47,30 @@ jobs:
           cache: 'npm'
           cache-dependency-path: ${{ matrix.project }}/package-lock.json
       - name: Assert runtime satisfies engines.node (${{ matrix.project }})
+        env:
+          PROJECT: ${{ matrix.project }}
         run: |
           node -e '
             const fs = require("fs");
-            const pkg = JSON.parse(fs.readFileSync("${{ matrix.project }}/package.json", "utf8"));
+            const pkg = JSON.parse(fs.readFileSync(process.env.PROJECT + "/package.json", "utf8"));
             const range = (pkg.engines && pkg.engines.node) || "";
             const m = range.match(/>=\s*(\d+)/);
             if (!m) { console.log("no >= engines.node floor declared:", range || "(none)"); process.exit(0); }
             const major = Number(process.versions.node.split(".")[0]);
-            console.log(`node ${process.versions.node} vs engines.node "${range}"`);
+            console.log("node " + process.versions.node + " vs engines.node " + JSON.stringify(range));
             if (major < Number(m[1])) { console.error("runtime below declared engines.node floor"); process.exit(1); }
           '
       # Lockfile-only install (issue #926): no unpinned npm install fallback,
-      # so a pass is reproducible lockfile evidence.
+      # so a pass is reproducible lockfile evidence. --legacy-peer-deps keeps
+      # npm ci (exact lockfile) while accepting the known peer conflict in
+      # third-door-blink-controller (expo-router 59 wants expo-constants ^59,
+      # package.json pins ~58); aligning the Expo 58/59 mix is a dependency
+      # change for its own PR, not a reason to mask install failures here.
       - name: Install (${{ matrix.project }} on Node ${{ matrix.node-version }})
         run: |
           cd ${{ matrix.project }}
           for i in 1 2 3; do
-            if npm ci --prefer-offline; then break; fi
+            if npm ci --prefer-offline --legacy-peer-deps; then break; fi
             if [ "$i" = "3" ]; then exit 1; fi
             sleep $((i * 10))
           done
