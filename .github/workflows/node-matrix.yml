@@ -1,6 +1,8 @@
 name: Node Multi-Version Matrix
 
-# Aligned with engines >=20 and primary CI Node 22 (LTS track).
+# Per-project runtimes aligned with each package.json engines.node (issue #926):
+# nexus-infinity-hub, collabhub-modules and third-door-blink-controller require
+# Node >=26; self-evolve-dash declares >=20 and is tested on 20 and 22.
 on:
   pull_request:
     paths:
@@ -31,8 +33,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [20, 22]
-        project: [nexus-infinity-hub, self-evolve-dash, collabhub-modules, third-door-blink-controller]
+        include:
+          - { project: nexus-infinity-hub, node-version: 26 }
+          - { project: self-evolve-dash, node-version: 20 }
+          - { project: self-evolve-dash, node-version: 22 }
+          - { project: collabhub-modules, node-version: 26 }
+          - { project: third-door-blink-controller, node-version: 26 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -40,11 +46,25 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: 'npm'
           cache-dependency-path: ${{ matrix.project }}/package-lock.json
+      - name: Assert runtime satisfies engines.node (${{ matrix.project }})
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("${{ matrix.project }}/package.json", "utf8"));
+            const range = (pkg.engines && pkg.engines.node) || "";
+            const m = range.match(/>=\s*(\d+)/);
+            if (!m) { console.log("no >= engines.node floor declared:", range || "(none)"); process.exit(0); }
+            const major = Number(process.versions.node.split(".")[0]);
+            console.log(`node ${process.versions.node} vs engines.node "${range}"`);
+            if (major < Number(m[1])) { console.error("runtime below declared engines.node floor"); process.exit(1); }
+          '
+      # Lockfile-only install (issue #926): no unpinned npm install fallback,
+      # so a pass is reproducible lockfile evidence.
       - name: Install (${{ matrix.project }} on Node ${{ matrix.node-version }})
         run: |
           cd ${{ matrix.project }}
           for i in 1 2 3; do
-            if npm ci --prefer-offline || npm install --legacy-peer-deps --prefer-offline --no-audit --no-fund; then break; fi
+            if npm ci --prefer-offline; then break; fi
             if [ "$i" = "3" ]; then exit 1; fi
             sleep $((i * 10))
           done
