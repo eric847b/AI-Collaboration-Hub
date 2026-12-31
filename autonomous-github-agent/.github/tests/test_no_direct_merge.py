@@ -56,16 +56,21 @@ def test_no_workflow_enables_auto_merge_dependabot():
     if not WORKFLOWS.is_dir():
         # Nested checkout without the monorepo root: nothing to scan.
         return
+    enabling = re.compile(r"[:=]\s*['\"]?(1|true|yes)['\"]?\s*(#.*)?$", re.I)
     offenders = []
     for wf in sorted(WORKFLOWS.glob("*.yml")) + sorted(WORKFLOWS.glob("*.yaml")):
-        for lineno, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), 1):
-            if "AUTO_MERGE_DEPENDABOT" not in line and "auto_merge_dependabot" not in line:
-                continue
-            # Any literal enabling value or enabling fallback is a regression.
-            if re.search(r"[:=]\s*['\"]?1['\"]?\s*(#.*)?$", line) or "|| '1'" in line:
-                offenders.append(f"{wf.name}:{lineno}: {line.strip()}")
+        lines = wf.read_text(encoding="utf-8").splitlines()
+        for lineno, line in enumerate(lines, 1):
+            if "AUTO_MERGE_DEPENDABOT" in line or "auto_merge_dependabot" in line:
+                if enabling.search(line) or "|| '1'" in line or '|| "1"' in line:
+                    offenders.append(f"{wf.name}:{lineno}: {line.strip()}")
+            # The dispatch input's own default line carries neither name,
+            # so check the lines following the input declaration too.
+            if re.match(r"\s*auto_merge_dependabot\s*:\s*$", line):
+                for follow in lines[lineno:lineno + 5]:
+                    if "default:" in follow and enabling.search(follow):
+                        offenders.append(f"{wf.name}: input default {follow.strip()}")
     assert not offenders, offenders
-
 
 def test_privileged_agent_workflow_has_no_pull_request_trigger():
     wf = WORKFLOWS / "autonomous-agent.yml"

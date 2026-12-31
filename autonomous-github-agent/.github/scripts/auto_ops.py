@@ -309,6 +309,7 @@ def auto_merge_safe_dependabot(r=None) -> dict[str, Any]:
         "errors": [],
     }
 
+
 def cleanup_stale_autofix_branches(r=None) -> dict[str, Any]:
     r = r or _repo()
     result = {"deleted": [], "errors": []}
