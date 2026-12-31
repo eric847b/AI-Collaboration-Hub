@@ -15,7 +15,7 @@ metadata:
 
 ## Prefer free automation over AI loops
 
-1. **Patches** — Dependabot groups (`dependabot.yml`) + `auto_ops` v1.2 auto-merge when checks green. Recognizes both single-package `from X.Y.Z to X.Y.W` and titles containing `*-patches group`.
+1. **Patches** — Dependabot groups (`dependabot.yml`) + `auto_ops` reporting only — direct merges disabled (#931), promotion is the independent controller's. Recognizes both single-package `from X.Y.Z to X.Y.W` and titles containing `*-patches group`.
 2. **Conflicts** — Comment `@dependabot rebase` (age < 14d) or `@dependabot recreate` (older). Marker comments prevent spam.
 3. **Lockfile drafts** — Never open root/`Userscripts` lockfile PRs; close duplicate lockfile drafts.
 4. **Self-Heal** — `ci-self-heal.yml` runs only on **failure** (`workflow_run` conclusion) + schedule; `cancel-in-progress`.
@@ -25,7 +25,7 @@ metadata:
 
 | Path | Purpose |
 |------|---------|
-| `autonomous-github-agent/.github/scripts/auto_ops.py` | Spam, merges, conflict requests (v1.2) |
+| `autonomous-github-agent/.github/scripts/auto_ops.py` | Spam, conflict requests; no direct merges (#931) |
 | `autonomous-github-agent/.github/scripts/problem_solvers_runner.py` | Solver cycle |
 | `autonomous-github-agent/.github/scripts/skills.py` | Local free skill registry |
 | `.github/workflows/ci-self-heal.yml` | Orchestration |
