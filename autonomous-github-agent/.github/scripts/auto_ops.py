@@ -4,7 +4,7 @@ auto_ops v1.2.1 — autonomous operational maintenance (maximize free GitHub res
 
 Handles failure classes without calling an LLM:
   1. Duplicate 🤖 Lockfile / auto-fix draft PR spam
-  2. Safe Dependabot patch auto-merge (semver-patch + named *-patches groups, green checks)
+  2. Dependabot patch reporting only — direct merges disabled (#931)
   3. Conflicted Dependabot: @dependabot rebase / recreate (free bot)
   4. Stale auto-fix-* branch cleanup
   5. Ensure actionlint.yaml silences non-blocking shellcheck advisories
@@ -12,7 +12,7 @@ Handles failure classes without calling an LLM:
 Env:
   GITHUB_TOKEN, REPO (required for GitHub ops)
   DRY_RUN=1               — report only
-  AUTO_MERGE_DEPENDABOT=1 — enable patch auto-merge (default 1)
+  AUTO_MERGE_DEPENDABOT — ignored; direct merges are disabled (#931)
   MAX_DEP_MERGES=8        — cap merges per run
   CONFLICT_RECREATE_DAYS=14 — after this many days, recreate instead of rebase
 """
@@ -35,7 +35,10 @@ log = logging.getLogger("auto_ops")
 
 VERSION = "1.2.1"
 DRY_RUN = os.getenv("DRY_RUN", "0") == "1"
-AUTO_MERGE_DEPENDABOT = os.getenv("AUTO_MERGE_DEPENDABOT", "1") == "1"
+# #931: no client repo may promote itself. The direct REST merge path
+# is removed below; this flag is kept only for report compatibility and
+# can never re-enable merging, whatever the environment says.
+AUTO_MERGE_DEPENDABOT = False
 MAX_DEP_MERGES = int(os.getenv("MAX_DEP_MERGES", "8"))
 CONFLICT_RECREATE_DAYS = int(os.getenv("CONFLICT_RECREATE_DAYS", "14"))
 
@@ -209,31 +212,6 @@ def _is_patch_bump(title: str) -> bool:
     return a == d and b == e and f > c
 
 
-def _pr_checks_green(pr) -> tuple[bool, str]:
-    try:
-        status = pr.get_commits().reversed[0].get_combined_status()
-        if status.state == "failure":
-            return False, "combined_status=failure"
-        sha = pr.head.sha
-        checks = pr.base.repo.get_commit(sha).get_check_runs()
-        failing = [
-            c.name
-            for c in checks
-            if c.conclusion in ("failure", "timed_out", "cancelled")
-            and c.name not in ("validate-lockfiles", "Lockfile Validation")
-        ]
-        if failing:
-            return False, "failing:" + ",".join(failing[:5])
-        return True, "ok"
-    except Exception as e:
-        try:
-            if pr.mergeable and pr.mergeable_state in ("clean", "unstable", None):
-                return True, f"mergeable_fallback:{pr.mergeable_state}"
-        except Exception:
-            pass
-        return False, f"check_error:{e}"
-
-
 def _pr_has_marker(pr, marker: str) -> bool:
     try:
         for c in pr.get_issue_comments():
@@ -317,59 +295,19 @@ def handle_conflicted_dependabot(r=None) -> dict[str, Any]:
 
 
 def auto_merge_safe_dependabot(r=None) -> dict[str, Any]:
-    r = r or _repo()
-    result = {"merged": [], "skipped": [], "errors": []}
-    if not r or not AUTO_MERGE_DEPENDABOT:
-        result["skipped"].append({"reason": "disabled or no repo"})
-        return result
-    merged_count = 0
-    try:
-        for pr in r.get_pulls(state="open", sort="created", direction="asc"):
-            if merged_count >= MAX_DEP_MERGES:
-                break
-            try:
-                user = (pr.user.login or "").lower()
-            except Exception:
-                user = ""
-            if user != "dependabot[bot]":
-                continue
-            title = pr.title or ""
-            if not _is_patch_bump(title):
-                result["skipped"].append({"number": pr.number, "reason": "not-patch", "title": title})
-                continue
-            if pr.draft:
-                result["skipped"].append({"number": pr.number, "reason": "draft"})
-                continue
-            try:
-                if pr.mergeable is False:
-                    result["skipped"].append({"number": pr.number, "reason": "conflicts"})
-                    continue
-            except Exception:
-                pass
+    """Direct Dependabot merges are disabled (#931).
 
-            green, why = _pr_checks_green(pr)
-            if not green:
-                result["skipped"].append({"number": pr.number, "reason": why, "title": title})
-                continue
-
-            if DRY_RUN:
-                result["merged"].append({"number": pr.number, "action": "would-merge", "title": title})
-                merged_count += 1
-                continue
-            try:
-                pr.merge(commit_title=f"{title} (#{pr.number})", merge_method="squash")
-                result["merged"].append({"number": pr.number, "title": title})
-                merged_count += 1
-                log.info("Merged Dependabot patch PR #%s: %s", pr.number, title)
-                time.sleep(1.5)
-            except GithubException as e:
-                result["errors"].append({"number": pr.number, "error": str(e)})
-            except Exception as e:
-                result["errors"].append({"number": pr.number, "error": str(e)})
-    except Exception as e:
-        result["errors"].append(str(e))
-    return result
-
+    Promotion belongs to the independent controller only (two distinct
+    provider approvals on the exact head, required checks green, then
+    GitHub native auto-merge). This function intentionally performs no
+    merge and does not inspect PRs, so no caller or environment variable
+    can re-enable the removed REST merge path.
+    """
+    return {
+        "merged": [],
+        "skipped": [{"reason": "disabled: direct merges removed (#931)"}],
+        "errors": [],
+    }
 
 def cleanup_stale_autofix_branches(r=None) -> dict[str, Any]:
     r = r or _repo()

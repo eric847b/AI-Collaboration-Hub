@@ -19,9 +19,9 @@ on:
         required: false
         default: '0'
       auto_merge_dependabot:
-        description: 'AUTO_MERGE_DEPENDABOT (1=patch merges)'
+        description: 'AUTO_MERGE_DEPENDABOT (disabled by #931; 0 only)'
         required: false
-        default: '1'
+        default: '0'
   workflow_run:
     workflows:
       - "Autonomous Agent"
@@ -84,7 +84,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           DRY_RUN: ${{ github.event.inputs.dry_run || '0' }}
-          AUTO_MERGE_DEPENDABOT: ${{ github.event.inputs.auto_merge_dependabot || '1' }}
+          AUTO_MERGE_DEPENDABOT: ${{ github.event.inputs.auto_merge_dependabot || '0' }}
           MAX_DEP_MERGES: '8'
         run: |
           if [ -f autonomous-github-agent/.github/scripts/auto_ops.py ]; then
@@ -100,7 +100,7 @@ jobs:
           AGENT_OWNS_GITHUB: '1'
           DRY_RUN: ${{ github.event.inputs.dry_run || '0' }}
           MAX_SOLVER_TASKS: ${{ github.event.inputs.max_tasks || '8' }}
-          AUTO_MERGE_DEPENDABOT: ${{ github.event.inputs.auto_merge_dependabot || '1' }}
+          AUTO_MERGE_DEPENDABOT: ${{ github.event.inputs.auto_merge_dependabot || '0' }}
         run: |
           if [ -f autonomous-github-agent/.github/scripts/problem_solvers_runner.py ]; then
             python autonomous-github-agent/.github/scripts/problem_solvers_runner.py || true
