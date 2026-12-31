@@ -51,4 +51,9 @@ engines:
       - "tools/bundle-trend.cjs"
       - "tools/telemetry-export.mjs"
       - "tools/workflow-audit.mjs"
+      # perf-ledger-guard.mjs: #1083 findings L157/L213/L217 verified
+      # 2026-12-31 -- L157 reads a constant path derived from import.meta.url;
+      # L213/L217 read the operator-supplied --file path (read-only local CLI,
+      # no untrusted input, no write). Same verified-noise class as above.
+      - "tools/perf-ledger-guard.mjs"
       - "**/__tests__/**"
